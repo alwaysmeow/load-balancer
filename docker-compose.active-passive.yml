@@ -1,0 +1,5 @@
+services:
+  nginx:
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/upstreams.active-passive.conf:/etc/nginx/conf.d/upstreams.conf:ro

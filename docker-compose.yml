@@ -1,0 +1,118 @@
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: lb-elasticsearch
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.15.3
+    container_name: lb-logstash
+    depends_on:
+      - elasticsearch
+    ports:
+      - "5044:5044"
+      - "12201:12201/udp"
+      - "9600:9600"
+    volumes:
+      - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    container_name: lb-kibana
+    depends_on:
+      - elasticsearch
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: lb-nginx
+    depends_on:
+      - catalog-service-a
+      - catalog-service-b
+      - orders-service-a
+      - orders-service-b
+      - logstash
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/upstreams.active-active.conf:/etc/nginx/conf.d/upstreams.conf:ro
+    logging: &gelf-logging
+      driver: gelf
+      options:
+        gelf-address: udp://127.0.0.1:12201
+        tag: "{{.Name}}"
+
+  catalog-service-a:
+    build:
+      context: ./services/catalog-service
+    container_name: lb-catalog-service-a
+    environment:
+      PORT: 3000
+      SERVICE_NAME: catalog-service
+      INSTANCE_ID: catalog-a
+    expose:
+      - "3000"
+    logging: *gelf-logging
+
+  catalog-service-b:
+    build:
+      context: ./services/catalog-service
+    container_name: lb-catalog-service-b
+    environment:
+      PORT: 3000
+      SERVICE_NAME: catalog-service
+      INSTANCE_ID: catalog-b
+    expose:
+      - "3000"
+    logging: *gelf-logging
+
+  orders-service-a:
+    build:
+      context: ./services/orders-service
+    container_name: lb-orders-service-a
+    environment:
+      PORT: 3000
+      SERVICE_NAME: orders-service
+      INSTANCE_ID: orders-a
+    expose:
+      - "3000"
+    logging: *gelf-logging
+
+  orders-service-b:
+    build:
+      context: ./services/orders-service
+    container_name: lb-orders-service-b
+    environment:
+      PORT: 3000
+      SERVICE_NAME: orders-service
+      INSTANCE_ID: orders-b
+    expose:
+      - "3000"
+    logging: *gelf-logging
+
+  locust:
+    image: locustio/locust:2.31.8
+    container_name: lb-locust
+    depends_on:
+      nginx:
+        condition: service_started
+    ports:
+      - "8089:8089"
+    volumes:
+      - ./locust:/mnt/locust:ro
+    command: ["-f", "/mnt/locust/locustfile.py", "--host", "http://nginx"]
+
+volumes:
+  elasticsearch-data:
